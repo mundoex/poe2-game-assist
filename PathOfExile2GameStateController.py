@@ -24,6 +24,7 @@ class PathOfExile2GameStateController():
         self.state = PathOfExile2GameState()
         self.reader = PathOfExile2GameStateReader(size)
         self.reader.configure(config)
+        config.subscribe(self.reader.configure)
         self.frame = 0
 
     @property

@@ -1,16 +1,17 @@
-import threading
 from functools import wraps
 import keyboard
 from config import ScriptConfig, ThresholdActionConfig
 from PathOfExile2GameStateController import PathOfExile2GameStateController
 from EventInfo import EventInfo
 from ui import UI
+from game_loop import GameLoop
 from screen_utils import get_window_name, get_window_geometry
 
 g_config: ScriptConfig | None = None
 g_is_poe2_open: bool = False
 g_game_controller: PathOfExile2GameStateController | None = None
 g_ui: UI | None = None
+g_game_loop: GameLoop | None = None
 
 debug_size1 = [1920, 1080]
 debug_size2 = [2560, 1440]
@@ -88,7 +89,7 @@ def on_repeat(info: EventInfo):
     run_threshold_actions(g_config.configData.on_repeat)
 
 def run_game_logic():
-    """Periodically checks/updates game state. Runs until the UI pauses/stops it."""
+    """One tick of game logic. Called repeatedly on the GameLoop thread while running."""
     if get_window_name() == "Path of Exile 2":
         #TODO find a way to check if player is actually playing (not in menu, not dead, not in cutscene, etc.)
         if g_config.configData.double_check_if_playing: 
@@ -98,12 +99,16 @@ def run_game_logic():
 
 if __name__ == "__main__":
     g_config = ScriptConfig(ScriptConfig.get_default_config_path())
-    g_config.load()
+    try:
+        g_config.load()
+    except ValueError as e:
+        print(f"config.json is invalid, using defaults until it is fixed: {e}")
 
     g_size = get_window_geometry()[2:4]
 
     g_game_controller = PathOfExile2GameStateController(g_config, g_size)
-    g_ui = UI(g_config, g_size, g_game_controller, game_logic_fn=run_game_logic)
+    g_game_loop = GameLoop(g_config, run_game_logic)
+    g_ui = UI(g_config, g_size, g_game_controller, g_game_loop)
 
     g_game_controller.events.on("on_health_below_threshold", on_health_below_threshold)
     g_game_controller.events.on("on_mana_below_threshold", on_mana_below_threshold)
@@ -113,5 +118,6 @@ if __name__ == "__main__":
     g_game_controller.events.on("on_shocked", on_shocked)
     g_game_controller.events.on("on_repeat", on_repeat)
 
-    threading.Thread(target=g_ui.run_overlay, daemon=True).start()
-    g_ui.run_tray()
+    g_config.start_watching()   # picks up edits made directly to config.json while running
+    g_game_loop.start_thread()  # game logic thread (starts paused; toggle with the hotkey/tray)
+    g_ui.run()                  # Tk on the main thread, tray on its own thread
